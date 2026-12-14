@@ -714,6 +714,24 @@ input[type=date].preview-input { width: 120px; }
 .modal-btns { display: flex; gap: 8px; }
 .modal-btns .btn { flex: 1; }
 
+.modal.lg { width: 820px; max-width: 95vw; max-height: 92vh; display: flex; flex-direction: column; }
+.modal.lg input, .modal.lg select { margin-bottom: 0; }
+.modal input[type=checkbox] { width: 15px; height: 15px; padding: 0; margin: 0; accent-color: var(--orange); }
+.mm-bar { display:flex; gap:8px; align-items:center; margin-bottom:10px; flex-wrap:wrap; }
+.mm-bar input[type=text] { flex:1; min-width:160px; padding:8px 10px; font-size:13px; }
+.mm-add { display:grid; grid-template-columns: 150px 1fr auto; gap:8px; padding:10px; background:var(--orange-light); border:1px solid var(--orange-border); border-radius:8px; margin-bottom:10px; }
+.mm-add input { padding:8px 10px; font-size:13px; }
+.mm-table { border:1px solid var(--gray-200); border-radius:8px; overflow:auto; flex:1; min-height:160px; max-height:340px; }
+.mm-table table { margin:0; }
+.mm-table td input.mm-dest { width:100%; padding:5px 8px; font-size:13px; border:1px solid transparent; border-radius:6px; background:transparent; margin:0; }
+.mm-table td input.mm-dest:hover { border-color:var(--gray-200); background:#fff; }
+.mm-table td input.mm-dest:focus { border-color:var(--orange); background:#fff; outline:none; }
+.mm-meta { font-size:12px; color:var(--gray-400); margin:6px 0; display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap; }
+.mm-bulk { display:none; align-items:center; gap:8px; padding:8px 10px; background:var(--orange-light); border:1px solid var(--orange-border); border-radius:8px; margin-top:8px; flex-wrap:wrap; }
+.mm-bulk.visible { display:flex; }
+.mm-bulk input { flex:1; min-width:180px; padding:6px 10px; font-size:12px; }
+.gear-link { display:block; width:100%; margin-top:12px; }
+
 /* scrollbar */
 ::-webkit-scrollbar { width: 5px; height: 5px; }
 ::-webkit-scrollbar-track { background: transparent; }
@@ -733,6 +751,54 @@ input[type=date].preview-input { width: 120px; }
     <div class="modal-btns">
       <button class="btn btn-secondary" id="cancelNewSession">Cancel</button>
       <button class="btn btn-primary" id="confirmNewSession">Create</button>
+    </div>
+  </div>
+</div>
+
+<!-- MASTER CODE LIST MANAGER -->
+<div class="modal-overlay" id="masterModal">
+  <div class="modal lg">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+      <h3 style="margin:0;">Master code list</h3>
+      <span class="small" id="mmTotals" style="margin:0;"></span>
+    </div>
+
+    <div class="mm-add">
+      <input type="text" id="mmNewCode" placeholder="Code e.g. 24991" inputmode="numeric" autocomplete="off">
+      <input type="text" id="mmNewDest" list="mmDestList" placeholder="Destination (pick existing or type a new one)" autocomplete="off">
+      <button class="btn btn-primary" id="mmAddBtn">+ Add code</button>
+      <datalist id="mmDestList"></datalist>
+    </div>
+
+    <div class="mm-bar">
+      <input type="text" id="mmFilter" placeholder="Filter by code or destination…" autocomplete="off">
+      <button class="btn btn-secondary btn-sm" id="mmUndoBtn" style="display:none;">↩ Undo last change</button>
+      <button class="btn btn-primary btn-sm" id="mmExportXlsx">⬇ Export XLSX</button>
+      <button class="btn btn-secondary btn-sm" id="mmExportCsv">⬇ Export CSV</button>
+    </div>
+
+    <div class="mm-table">
+      <table>
+        <thead><tr>
+          <th style="width:32px;"><input type="checkbox" id="mmSelectAll"></th>
+          <th style="width:150px;">Code</th>
+          <th>Destination <span style="text-transform:none;font-weight:500;">(click to edit)</span></th>
+          <th style="width:60px;"></th>
+        </tr></thead>
+        <tbody id="mmBody"></tbody>
+      </table>
+    </div>
+    <div class="mm-meta"><span id="mmShowing"></span><span>Export → send the file to colleagues → they load it in ⚙ Master Code List</span></div>
+
+    <div class="mm-bulk" id="mmBulk">
+      <span class="bulk-info" id="mmBulkInfo">0 selected</span>
+      <input type="text" id="mmBulkDest" list="mmDestList" placeholder="Move selected codes to destination…" autocomplete="off">
+      <button class="btn btn-primary btn-sm" id="mmBulkMove">Move</button>
+      <button class="btn btn-danger btn-sm" id="mmBulkDelete">Delete selected</button>
+    </div>
+
+    <div class="modal-btns" style="margin-top:12px;">
+      <button class="btn btn-secondary" id="mmClose">Close</button>
     </div>
   </div>
 </div>
@@ -777,6 +843,7 @@ input[type=date].preview-input { width: 120px; }
             <div class="file-status" id="templateStatus"></div>
           </div>
         </div>
+        <button class="btn btn-secondary btn-full gear-link" id="manageMasterBtn">📋 Manage master code list… <span id="masterCountLabel" style="color:var(--gray-400);font-weight:500;"></span></button>
       </div>
     </div>
   </div>
@@ -984,6 +1051,15 @@ let zonePeriods   = {};
 let currentSession = null;
 let autosaveTimer  = null;
 
+function todayISO() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+}
+function addDaysISO(days) {
+  const d = new Date(); d.setDate(d.getDate() + days);
+  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+}
+
 // ─── Toast ───────────────────────────────────────────
 function showToast(msg, type) {
   const t = document.createElement('div');
@@ -1038,11 +1114,22 @@ document.getElementById('undoBtn').addEventListener('click', () => {
 // DATE HELPERS
 // ═══════════════════════════════════════════════════════
 function setDate(days = 0) {
-  const d = new Date();
-  d.setDate(d.getDate() + days);
-  document.getElementById('effectiveDate').value = d.toISOString().split('T')[0];
-  document.getElementById('effectiveDate').min   = new Date().toISOString().split('T')[0];
+  document.getElementById('effectiveDate').value = addDaysISO(days);
+  document.getElementById('effectiveDate').min   = todayISO();
 }
+
+// Put the Effective Date back to "Today" (and highlight the Today button)
+function resetEffectiveDate() {
+  document.querySelectorAll('.quick-date-btn').forEach(b => b.classList.toggle('active', b.dataset.days === '0'));
+  setDate(0);
+}
+
+// A tab left open overnight must not keep yesterday's date
+window.addEventListener('focus', () => {
+  const el = document.getElementById('effectiveDate');
+  el.min = todayISO();
+  if (el.value && el.value < todayISO()) resetEffectiveDate();
+});
 setDate(0);
 
 function formatDate(ds) {
@@ -1201,9 +1288,7 @@ function saveMasterList(data) { localStorage.setItem('masterData', JSON.stringif
 
 function loadMasterList() {
   try { masterData = JSON.parse(localStorage.getItem('masterData') || '[]'); } catch { masterData = []; }
-  if (masterData.length) {
-    document.getElementById('masterStatus').innerText = `✓ ${masterData.length} routes loaded`;
-  }
+  updateMasterLabels();
 }
 
 function saveTemplate(data, name) {
@@ -1259,7 +1344,7 @@ document.getElementById('masterFile').addEventListener('change', async function(
     masterData.push({ code: String(row[0]).trim(), zone: String(row[1]).trim() });
   });
   saveMasterList(masterData);
-  document.getElementById('masterStatus').innerText = `✓ ${masterData.length} routes loaded`;
+  updateMasterLabels();
   showToast(`Master list: ${masterData.length} routes ✓`, 'success');
 });
 
@@ -1270,6 +1355,202 @@ document.getElementById('templateFile').addEventListener('change', async functio
   saveTemplate(data, file.name);
   document.getElementById('templateStatus').innerText = '✓ ' + file.name;
   showToast('Template loaded ✓', 'success');
+});
+
+// ═══════════════════════════════════════════════════════
+// MASTER CODE LIST MANAGER
+// ═══════════════════════════════════════════════════════
+let mmSelected = new Set();
+let mmSnapshot = null;
+const MM_ROWS = 200;
+
+function updateMasterLabels() {
+  const n = masterData.length;
+  document.getElementById('masterCountLabel').innerText = n ? `(${n.toLocaleString()})` : '';
+  document.getElementById('masterStatus').innerText = n ? `✓ ${n} routes loaded` : '';
+}
+
+function mmSave(label) {
+  saveMasterList(masterData);
+  updateMasterLabels();
+  matchedGroups = []; renderMatches();
+  document.getElementById('searchBox').dispatchEvent(new Event('input'));
+}
+
+function mmTakeSnapshot() {
+  mmSnapshot = JSON.parse(JSON.stringify(masterData));
+  document.getElementById('mmUndoBtn').style.display = '';
+}
+
+function mmFiltered() {
+  const tokens = document.getElementById('mmFilter').value.toLowerCase().split(' ').filter(Boolean);
+  if (!tokens.length) return masterData;
+  return masterData.filter(r => {
+    const z = r.zone.toLowerCase(), c = r.code.toLowerCase();
+    return tokens.every(t => z.includes(t) || c.includes(t));
+  });
+}
+
+function mmEsc(x) { return String(x).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+
+function renderMasterManager() {
+  const list  = mmFiltered();
+  const shown = list.slice(0, MM_ROWS);
+  const zones = new Set(masterData.map(r => r.zone));
+  document.getElementById('mmTotals').innerText = `${masterData.length.toLocaleString()} codes · ${zones.size.toLocaleString()} destinations`;
+  document.getElementById('mmShowing').innerText = list.length > MM_ROWS
+    ? `Showing first ${MM_ROWS} of ${list.length.toLocaleString()} matches — type in the filter to narrow down`
+    : `${list.length.toLocaleString()} code${list.length!==1?'s':''}`;
+  document.getElementById('mmDestList').innerHTML = [...zones].sort((a,b)=>a.localeCompare(b)).slice(0, 3000).map(z => `<option value="${mmEsc(z)}">`).join('');
+
+  document.getElementById('mmBody').innerHTML = shown.length ? shown.map(r => `<tr>
+      <td><input type="checkbox" class="mm-check" data-code="${mmEsc(r.code)}" ${mmSelected.has(r.code) ? 'checked' : ''}></td>
+      <td style="font-family:var(--mono);font-weight:600;">${mmEsc(r.code)}</td>
+      <td><input class="mm-dest" data-code="${mmEsc(r.code)}" value="${mmEsc(r.zone)}"></td>
+      <td><button class="btn btn-danger btn-sm mm-del" data-code="${mmEsc(r.code)}" style="padding:4px 8px;font-size:11px;">✕</button></td>
+    </tr>`).join('')
+    : `<tr><td colspan="4" style="text-align:center;padding:24px;color:var(--gray-400);">${masterData.length ? 'No codes match' : 'The master list is empty — add a code above or upload a file in ⚙'}</td></tr>`;
+  mmUpdateBulk();
+}
+
+function mmUpdateBulk() {
+  const n = mmSelected.size;
+  document.getElementById('mmBulk').classList.toggle('visible', n > 0);
+  if (n) document.getElementById('mmBulkInfo').innerText = `${n} code${n!==1?'s':''} selected`;
+  const boxes = document.querySelectorAll('#mmBody .mm-check');
+  const checked = document.querySelectorAll('#mmBody .mm-check:checked');
+  const sa = document.getElementById('mmSelectAll');
+  sa.checked = boxes.length > 0 && checked.length === boxes.length;
+  sa.indeterminate = checked.length > 0 && checked.length < boxes.length;
+}
+
+document.getElementById('manageMasterBtn').addEventListener('click', () => {
+  document.getElementById('gearBtn').classList.remove('open');
+  document.getElementById('filesDropdown').classList.remove('open');
+  mmSelected.clear();
+  document.getElementById('mmFilter').value = '';
+  renderMasterManager();
+  document.getElementById('masterModal').classList.add('open');
+});
+document.getElementById('mmClose').addEventListener('click', () => document.getElementById('masterModal').classList.remove('open'));
+document.getElementById('mmFilter').addEventListener('input', renderMasterManager);
+
+// Add a code
+function mmAdd() {
+  const code = document.getElementById('mmNewCode').value.replace(/\s+/g, '');
+  const zone = document.getElementById('mmNewDest').value.trim().replace(/\s+/g, ' ');
+  if (!code || !/^\d+$/.test(code)) { showToast('Code must be digits only', 'danger'); return; }
+  if (!zone) { showToast('Enter the destination', 'danger'); return; }
+  const dup = masterData.find(r => r.code === code);
+  if (dup) { showToast(`Code ${code} already exists under "${dup.zone}" — edit it in the table`, 'danger'); return; }
+  mmTakeSnapshot();
+  // keep the exact spelling of an existing destination (case-insensitive match)
+  const same = masterData.find(r => r.zone.toLowerCase() === zone.toLowerCase());
+  masterData.push({ code, zone: same ? same.zone : zone });
+  mmSave();
+  document.getElementById('mmNewCode').value = '';
+  document.getElementById('mmFilter').value = code;
+  renderMasterManager();
+  document.getElementById('mmNewCode').focus();
+  showToast(`Added ${code} → ${same ? same.zone : zone} ✓`, 'success');
+}
+document.getElementById('mmAddBtn').addEventListener('click', mmAdd);
+['mmNewCode', 'mmNewDest'].forEach(id => document.getElementById(id).addEventListener('keydown', e => { if (e.key === 'Enter') mmAdd(); }));
+
+// Edit destination / delete one / select
+document.getElementById('mmBody').addEventListener('change', function(e) {
+  if (e.target.classList.contains('mm-check')) {
+    e.target.checked ? mmSelected.add(e.target.dataset.code) : mmSelected.delete(e.target.dataset.code);
+    mmUpdateBulk(); return;
+  }
+  if (e.target.classList.contains('mm-dest')) {
+    const zone = e.target.value.trim().replace(/\s+/g, ' ');
+    const row = masterData.find(r => r.code === e.target.dataset.code);
+    if (!row) return;
+    if (!zone) { e.target.value = row.zone; showToast('Destination cannot be empty', 'danger'); return; }
+    if (zone === row.zone) return;
+    mmTakeSnapshot();
+    row.zone = zone;
+    mmSave();
+    showToast(`Code ${row.code} → ${zone}`, 'success');
+  }
+});
+document.getElementById('mmBody').addEventListener('click', function(e) {
+  const btn = e.target.closest('.mm-del');
+  if (!btn) return;
+  confirmAction(btn, () => {
+    mmTakeSnapshot();
+    masterData = masterData.filter(r => r.code !== btn.dataset.code);
+    mmSelected.delete(btn.dataset.code);
+    mmSave(); renderMasterManager();
+    showToast(`Code ${btn.dataset.code} removed`, 'danger');
+  });
+});
+document.getElementById('mmSelectAll').addEventListener('change', function() {
+  document.querySelectorAll('#mmBody .mm-check').forEach(cb => {
+    cb.checked = this.checked;
+    this.checked ? mmSelected.add(cb.dataset.code) : mmSelected.delete(cb.dataset.code);
+  });
+  mmUpdateBulk();
+});
+
+// Bulk move / delete
+document.getElementById('mmBulkMove').addEventListener('click', function() {
+  const zone = document.getElementById('mmBulkDest').value.trim().replace(/\s+/g, ' ');
+  if (!zone) { showToast('Type the destination to move them to', 'danger'); return; }
+  mmTakeSnapshot();
+  const same = masterData.find(r => r.zone.toLowerCase() === zone.toLowerCase());
+  const target = same ? same.zone : zone;
+  let n = 0;
+  masterData.forEach(r => { if (mmSelected.has(r.code)) { r.zone = target; n++; } });
+  mmSelected.clear(); document.getElementById('mmBulkDest').value = '';
+  mmSave(); renderMasterManager();
+  showToast(`${n} code${n!==1?'s':''} moved to "${target}" ✓`, 'success');
+});
+document.getElementById('mmBulkDelete').addEventListener('click', function() {
+  confirmAction(this, () => {
+    mmTakeSnapshot();
+    const n = mmSelected.size;
+    masterData = masterData.filter(r => !mmSelected.has(r.code));
+    mmSelected.clear();
+    mmSave(); renderMasterManager();
+    showToast(`${n} code${n!==1?'s':''} removed`, 'danger');
+  });
+});
+
+document.getElementById('mmUndoBtn').addEventListener('click', function() {
+  if (!mmSnapshot) return;
+  masterData = mmSnapshot; mmSnapshot = null; mmSelected.clear();
+  this.style.display = 'none';
+  mmSave(); renderMasterManager();
+  showToast('Undone ↩', 'success');
+});
+
+// Export (same layout the ⚙ upload expects: Col A = Code, Col B = Destination, row 1 = header)
+function mmStamp() {
+  const d = new Date();
+  return `${d.getFullYear()}${String(d.getMonth()+1).padStart(2,'0')}${String(d.getDate()).padStart(2,'0')}`;
+}
+document.getElementById('mmExportXlsx').addEventListener('click', () => {
+  if (!masterData.length) { showToast('The master list is empty', 'danger'); return; }
+  const aoa = [['Code', 'Destination']].concat(masterData.map(r => [String(r.code), r.zone]));
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  ws['!cols'] = [{ wch: 16 }, { wch: 46 }];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Master Codes');
+  const name = `MasterCodes_${mmStamp()}.xlsx`;
+  XLSX.writeFile(wb, name);
+  showToast(`Exported ${masterData.length.toLocaleString()} codes: ${name} ✓`, 'success');
+});
+document.getElementById('mmExportCsv').addEventListener('click', () => {
+  if (!masterData.length) { showToast('The master list is empty', 'danger'); return; }
+  const q = v => `"${String(v).replace(/"/g, '""')}"`;
+  const csv = '\uFEFF' + ['Code,Destination'].concat(masterData.map(r => `${q(r.code)},${q(r.zone)}`)).join('\r\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  a.download = `MasterCodes_${mmStamp()}.csv`;
+  document.body.appendChild(a); a.click(); a.remove();
+  showToast(`Exported ${masterData.length.toLocaleString()} codes ✓`, 'success');
 });
 
 // ═══════════════════════════════════════════════════════
@@ -1389,7 +1670,7 @@ document.getElementById('addBtn').addEventListener('click', function() {
   const rate = document.getElementById('rate').value;
   if (!rate) { showToast('Please enter a rate', 'danger'); return; }
   const effectiveDate = document.getElementById('effectiveDate').value;
-  const today = new Date().toISOString().split('T')[0];
+  const today = todayISO();
   if (effectiveDate < today) { showToast('Date cannot be in the past', 'danger'); return; }
   const selectedZones = getSelectedMatchZones();
   if (selectedZones.length === 0) { showToast('Select at least one destination', 'danger'); return; }
@@ -1411,6 +1692,7 @@ document.getElementById('addBtn').addEventListener('click', function() {
   document.getElementById('rate').value = '';
   document.getElementById('initialPeriod').value = '1';
   document.getElementById('recurringPeriod').value = '1';
+  resetEffectiveDate();
 
   renderPreview(); renderMatches();
   triggerAutosave();
@@ -1513,7 +1795,7 @@ document.getElementById('applyBulkBtn').addEventListener('click', function() {
   const bulkRate = document.getElementById('bulkRate').value.trim();
   const bulkDate = document.getElementById('bulkDate').value;
   if (!bulkRate && !bulkDate) { showToast('Enter rate or date to apply', 'danger'); return; }
-  if (bulkDate && bulkDate < new Date().toISOString().split('T')[0]) { showToast('Date cannot be in the past', 'danger'); return; }
+  if (bulkDate && bulkDate < todayISO()) { showToast('Date cannot be in the past', 'danger'); return; }
   takeSnapshot(`Bulk edit ${zones.length} destinations`);
   exportRows.forEach(r => {
     if (zones.includes(r.zone)) { if (bulkRate) r.rate=bulkRate; if (bulkDate) r.effectiveDate=bulkDate; }
@@ -1540,7 +1822,7 @@ document.getElementById('previewBody').addEventListener('change', function(e) {
   const input = e.target.closest('[data-zone][data-field]');
   if (!input) return;
   const zone=input.dataset.zone, field=input.dataset.field, value=input.value;
-  if (field==='effectiveDate' && value < new Date().toISOString().split('T')[0]) {
+  if (field==='effectiveDate' && value < todayISO()) {
     showToast('Date cannot be in the past', 'danger'); renderPreview(); return;
   }
   exportRows.forEach(r => { if (r.zone===zone) r[field]=value; });
@@ -1634,6 +1916,8 @@ document.getElementById('deleteFilteredBtn').addEventListener('click', function(
 document.getElementById('exportBtn').addEventListener('click', function() {
   if (!templateWorkbook) { showToast('Upload a template first (⚙ gear)', 'danger'); return; }
   if (!exportRows.length) { showToast('Nothing to export', 'danger'); return; }
+  const stale = new Set(exportRows.filter(r => r.effectiveDate < todayISO()).map(r => r.zone)).size;
+  if (stale) showToast(`⚠ ${stale} destination${stale!==1?'s have':' has'} an effective date in the past`, 'danger');
 
   const startRow = parseInt(document.getElementById('startRowInput').value) || 17;
   const wbCopy   = XLSX.read(XLSX.write(templateWorkbook, { type:'array', bookType:'xlsx' }), { type:'array' });
@@ -1660,6 +1944,7 @@ document.getElementById('exportBtn').addEventListener('click', function() {
   const now  = new Date();
   const ts   = `${now.getFullYear()}${String(now.getMonth()+1).padStart(2,'0')}${String(now.getDate()).padStart(2,'0')}_${String(now.getHours()).padStart(2,'0')}${String(now.getMinutes()).padStart(2,'0')}`;
   XLSX.writeFile(wbCopy, `${name}_${ts}.xlsx`);
+  resetEffectiveDate();
   showToast(`Exported: ${name}_${ts}.xlsx ✓`, 'success');
 });
 
