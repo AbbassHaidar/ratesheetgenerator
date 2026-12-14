@@ -773,6 +773,7 @@ input[type=date].preview-input { width: 120px; }
     <div class="mm-bar">
       <input type="text" id="mmFilter" placeholder="Filter by code or destination…" autocomplete="off">
       <button class="btn btn-secondary btn-sm" id="mmUndoBtn" style="display:none;">↩ Undo last change</button>
+      <button class="btn btn-secondary btn-sm" id="mmBulkOpen" title="Paste or upload many codes at once">⇪ Bulk update (paste / file)</button>
       <button class="btn btn-primary btn-sm" id="mmExportXlsx">⬇ Export XLSX</button>
       <button class="btn btn-secondary btn-sm" id="mmExportCsv">⬇ Export CSV</button>
     </div>
@@ -799,6 +800,33 @@ input[type=date].preview-input { width: 120px; }
 
     <div class="modal-btns" style="margin-top:12px;">
       <button class="btn btn-secondary" id="mmClose">Close</button>
+    </div>
+  </div>
+</div>
+
+<!-- BULK UPDATE OF THE MASTER LIST -->
+<div class="modal-overlay" id="mmBulkModal" style="z-index:600;">
+  <div class="modal lg" style="width:720px;">
+    <h3>Bulk update master codes</h3>
+    <div class="small" style="margin:0 0 8px;">One code per line: <b>code</b> then <b>destination</b>, separated by tab, semicolon or comma (copy two columns straight from Excel). Or upload an Excel / CSV file (A = code, B = destination).</div>
+    <textarea id="mmbText" placeholder="9611&#9;Lebanon Mobile Alfa&#10;9613&#9;Lebanon Mobile Touch&#10;9614&#9;Lebanon Fixed Beirut" style="width:100%;height:130px;padding:10px 12px;border:1px solid var(--gray-200);border-radius:8px;font-family:var(--mono);font-size:12px;resize:vertical;margin-bottom:10px;"></textarea>
+    <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-bottom:8px;">
+      <label class="btn btn-secondary btn-sm" style="cursor:pointer;">Upload file<input type="file" id="mmbFile" accept=".xlsx,.xls,.csv,.txt" style="display:none;"></label>
+      <button class="btn btn-secondary btn-sm" id="mmbDownload" title="Download the current codes of the zone word below as a file you can edit and upload again">⬇ Download current zone codes to edit</button>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:6px;font-size:13px;margin-bottom:8px;">
+      <label style="display:flex;gap:6px;align-items:center;cursor:pointer;"><input type="radio" name="mmbMode" value="merge" checked> <span><b>Add new codes &amp; update existing ones</b> — nothing is removed</span></label>
+      <label style="display:flex;gap:6px;align-items:center;cursor:pointer;"><input type="radio" name="mmbMode" value="replace"> <span><b>Replace a whole zone</b> — current codes of the zone below that are not in your list are removed</span></label>
+      <div id="mmbScopeRow" style="display:none;align-items:center;gap:8px;margin-left:22px;">
+        <span>Zone contains:</span>
+        <input type="text" id="mmbScope" placeholder="e.g. lebanon" style="width:200px;padding:6px 10px;font-size:13px;margin:0;">
+        <span class="small" id="mmbScopeCount" style="margin:0;"></span>
+      </div>
+    </div>
+    <div id="mmbPreview" style="background:var(--gray-50);border:1px solid var(--gray-200);border-radius:8px;padding:10px 12px;min-height:44px;margin-bottom:12px;font-size:13px;"></div>
+    <div class="modal-btns">
+      <button class="btn btn-secondary" id="mmbClose">Cancel</button>
+      <button class="btn btn-primary" id="mmbApply" disabled>Apply changes</button>
     </div>
   </div>
 </div>
@@ -1531,26 +1559,164 @@ function mmStamp() {
   const d = new Date();
   return `${d.getFullYear()}${String(d.getMonth()+1).padStart(2,'0')}${String(d.getDate()).padStart(2,'0')}`;
 }
-document.getElementById('mmExportXlsx').addEventListener('click', () => {
-  if (!masterData.length) { showToast('The master list is empty', 'danger'); return; }
-  const aoa = [['Code', 'Destination']].concat(masterData.map(r => [String(r.code), r.zone]));
-  const ws = XLSX.utils.aoa_to_sheet(aoa);
-  ws['!cols'] = [{ wch: 16 }, { wch: 46 }];
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, 'Master Codes');
-  const name = `MasterCodes_${mmStamp()}.xlsx`;
-  XLSX.writeFile(wb, name);
-  showToast(`Exported ${masterData.length.toLocaleString()} codes: ${name} ✓`, 'success');
+function mmDownload(rows, base, fmt) {
+  if (!rows.length) { showToast('Nothing to export', 'danger'); return; }
+  const stamp = mmStamp();
+  if (fmt === 'csv') {
+    const q = v => `"${String(v).replace(/"/g, '""')}"`;
+    const csv = '\uFEFF' + ['Code,Destination'].concat(rows.map(r => `${q(r.code)},${q(r.zone)}`)).join('\r\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    a.download = `${base}_${stamp}.csv`;
+    document.body.appendChild(a); a.click(); a.remove();
+  } else {
+    const ws = XLSX.utils.aoa_to_sheet([['Code', 'Destination']].concat(rows.map(r => [String(r.code), r.zone])));
+    ws['!cols'] = [{ wch: 16 }, { wch: 46 }];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Master Codes');
+    XLSX.writeFile(wb, `${base}_${stamp}.xlsx`);
+  }
+  showToast(`Exported ${rows.length.toLocaleString()} codes ✓`, 'success');
+}
+document.getElementById('mmExportXlsx').addEventListener('click', () => mmDownload(masterData, 'MasterCodes', 'xlsx'));
+document.getElementById('mmExportCsv').addEventListener('click', () => mmDownload(masterData, 'MasterCodes', 'csv'));
+
+// ─── Bulk update by paste / file ─────────────────────
+// Accepts "code ⇥ destination" per line (tab, ; or , — commas inside the destination are fine).
+// Columns may also be the other way round (destination, code). Header lines are ignored.
+function mmParseBulk(text) {
+  const rows = [], bad = [];
+  String(text || '').split(/\r?\n/).forEach((line, i) => {
+    const raw = line.trim();
+    if (!raw) return;
+    let m = raw.match(/^"?\s*(\d+)\s*"?\s*[\t;,]\s*"?(.+?)"?\s*$/);
+    let code, zone;
+    if (m) { code = m[1]; zone = m[2]; }
+    else {
+      m = raw.match(/^"?(.+?)"?\s*[\t;,]\s*"?\s*(\d+)\s*"?\s*$/);
+      if (m) { zone = m[1]; code = m[2]; }
+    }
+    if (!code) { if (i > 0 || /\d/.test(raw)) bad.push(raw); return; }
+    zone = zone.replace(/\s+/g, ' ').trim();
+    if (!zone) { bad.push(raw); return; }
+    rows.push({ code, zone });
+  });
+  return { rows, bad };
+}
+
+function mmBulkPlan() {
+  const { rows, bad } = mmParseBulk(document.getElementById('mmbText').value);
+  // last occurrence of a code wins; keep the first spelling of each destination (case-insensitive)
+  const spelling = {}; masterData.forEach(r => { const k = r.zone.toLowerCase(); if (!spelling[k]) spelling[k] = r.zone; });
+  const byCode = new Map(); let dupes = 0;
+  rows.forEach(r => {
+    const k = r.zone.toLowerCase(); if (!spelling[k]) spelling[k] = r.zone;
+    if (byCode.has(r.code)) dupes++;
+    byCode.set(r.code, spelling[k]);
+  });
+  const replace = document.querySelector('input[name="mmbMode"]:checked').value === 'replace';
+  const scope = document.getElementById('mmbScope').value.trim().toLowerCase();
+  const existing = new Map(masterData.map(r => [r.code, r.zone]));
+  let add = 0, update = 0, same = 0;
+  byCode.forEach((zone, code) => {
+    if (!existing.has(code)) add++; else if (existing.get(code) !== zone) update++; else same++;
+  });
+  let remove = 0;
+  if (replace && scope) masterData.forEach(r => { if (r.zone.toLowerCase().includes(scope) && !byCode.has(r.code)) remove++; });
+  const zones = {}; byCode.forEach(z => zones[z] = (zones[z] || 0) + 1);
+  return { byCode, bad, dupes, add, update, same, remove, replace, scope, zones };
+}
+
+function mmRenderBulk() {
+  const pl = mmBulkPlan();
+  const el = document.getElementById('mmbPreview');
+  const n = pl.byCode.size;
+  if (!n && !pl.bad.length) { el.innerHTML = '<span style="color:var(--gray-400)">Paste or upload a list to see what will change</span>'; return; }
+  const zoneRows = Object.entries(pl.zones).sort((a, b) => a[0].localeCompare(b[0])).slice(0, 12)
+    .map(([z, c]) => `<div style="display:flex;justify-content:space-between;"><span>${mmEsc(z)}</span><b>${c}</b></div>`).join('');
+  const more = Object.keys(pl.zones).length > 12 ? `<div style="color:var(--gray-400)">+${Object.keys(pl.zones).length - 12} more destinations</div>` : '';
+  el.innerHTML = `
+    <div style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:6px;font-size:13px;">
+      <span><b style="color:var(--green)">${pl.add}</b> new</span>
+      <span><b style="color:var(--orange)">${pl.update}</b> destination changed</span>
+      <span><b>${pl.same}</b> unchanged</span>
+      ${pl.replace ? `<span><b style="color:var(--red)">${pl.remove}</b> removed</span>` : ''}
+      ${pl.dupes ? `<span style="color:var(--orange)">${pl.dupes} repeated code${pl.dupes!==1?'s':''} in paste (last one used)</span>` : ''}
+      ${pl.bad.length ? `<span style="color:var(--red)">${pl.bad.length} line${pl.bad.length!==1?'s':''} not understood</span>` : ''}
+    </div>
+    <div style="max-height:110px;overflow:auto;font-size:12px;border-top:1px solid var(--gray-200);padding-top:6px;">${zoneRows}${more}</div>
+    ${pl.bad.length ? `<div style="font-size:11px;color:var(--red);margin-top:4px;">e.g. “${mmEsc(pl.bad[0].slice(0, 70))}”</div>` : ''}`;
+  document.getElementById('mmbApply').disabled = !n || (pl.replace && !pl.scope);
+}
+
+function mmOpenBulk(scopeText) {
+  document.getElementById('mmbText').value = '';
+  document.getElementById('mmbScope').value = scopeText || '';
+  document.querySelector('input[name="mmbMode"][value="' + (scopeText ? 'replace' : 'merge') + '"]').checked = true;
+  mmbScopeInfo(); mmRenderBulk();
+  document.getElementById('mmBulkModal').classList.add('open');
+}
+function mmbScopeInfo() {
+  const replace = document.querySelector('input[name="mmbMode"]:checked').value === 'replace';
+  document.getElementById('mmbScopeRow').style.display = replace ? 'flex' : 'none';
+  const sc = document.getElementById('mmbScope').value.trim().toLowerCase();
+  const n = sc ? masterData.filter(r => r.zone.toLowerCase().includes(sc)).length : 0;
+  const z = sc ? new Set(masterData.filter(r => r.zone.toLowerCase().includes(sc)).map(r => r.zone)).size : 0;
+  document.getElementById('mmbScopeCount').innerText = sc ? `currently ${n.toLocaleString()} codes in ${z} destination${z!==1?'s':''}` : 'type a word, e.g. lebanon';
+}
+
+document.getElementById('mmBulkOpen').addEventListener('click', () => mmOpenBulk(document.getElementById('mmFilter').value.trim()));
+document.getElementById('mmbClose').addEventListener('click', () => document.getElementById('mmBulkModal').classList.remove('open'));
+document.getElementById('mmbText').addEventListener('input', mmRenderBulk);
+document.getElementById('mmbScope').addEventListener('input', () => { mmbScopeInfo(); mmRenderBulk(); });
+document.querySelectorAll('input[name="mmbMode"]').forEach(r => r.addEventListener('change', () => { mmbScopeInfo(); mmRenderBulk(); }));
+
+document.getElementById('mmbFile').addEventListener('change', function() {
+  const f = this.files[0]; if (!f) return;
+  const rd = new FileReader();
+  const done = lines => { document.getElementById('mmbText').value = lines.join('\n'); mmRenderBulk(); };
+  if (/\.(csv|txt)$/i.test(f.name)) {
+    rd.onload = () => done(String(rd.result).replace(/^\uFEFF/, '').split(/\r?\n/));
+    rd.readAsText(f);
+  } else {
+    rd.onload = () => {
+      try {
+        const wb = XLSX.read(rd.result, { type: 'array' });
+        const raw = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: false, defval: '' });
+        done(raw.filter(r => r[0] !== '' || r[1] !== '').map(r => `${String(r[0]).trim()}\t${String(r[1]).trim()}`));
+      } catch (e) { showToast('Could not read file: ' + e.message, 'danger'); }
+    };
+    rd.readAsArrayBuffer(f);
+  }
+  this.value = '';
 });
-document.getElementById('mmExportCsv').addEventListener('click', () => {
-  if (!masterData.length) { showToast('The master list is empty', 'danger'); return; }
-  const q = v => `"${String(v).replace(/"/g, '""')}"`;
-  const csv = '\uFEFF' + ['Code,Destination'].concat(masterData.map(r => `${q(r.code)},${q(r.zone)}`)).join('\r\n');
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
-  a.download = `MasterCodes_${mmStamp()}.csv`;
-  document.body.appendChild(a); a.click(); a.remove();
-  showToast(`Exported ${masterData.length.toLocaleString()} codes ✓`, 'success');
+
+document.getElementById('mmbDownload').addEventListener('click', () => {
+  const sc = (document.getElementById('mmbScope').value.trim() || document.getElementById('mmFilter').value.trim()).toLowerCase();
+  const rows = sc ? masterData.filter(r => r.zone.toLowerCase().includes(sc) || r.code.includes(sc)) : [];
+  if (!sc) { showToast('Type the zone word first (e.g. lebanon)', 'danger'); return; }
+  mmDownload(rows, 'MasterCodes_' + sc.replace(/[^a-z0-9]+/g, '_'), 'xlsx');
+});
+
+document.getElementById('mmbApply').addEventListener('click', function() {
+  const pl = mmBulkPlan();
+  if (!pl.byCode.size) { showToast('Nothing to apply', 'danger'); return; }
+  if (pl.replace && !pl.scope) { showToast('Enter the zone word to replace', 'danger'); return; }
+  confirmAction(this, () => {
+    mmTakeSnapshot();
+    if (pl.replace) masterData = masterData.filter(r => !(r.zone.toLowerCase().includes(pl.scope) && !pl.byCode.has(r.code)));
+    const idx = new Map(masterData.map((r, i) => [r.code, i]));
+    pl.byCode.forEach((zone, code) => {
+      if (idx.has(code)) masterData[idx.get(code)].zone = zone;
+      else masterData.push({ code, zone });
+    });
+    mmSelected.clear();
+    mmSave();
+    document.getElementById('mmBulkModal').classList.remove('open');
+    document.getElementById('mmFilter').value = pl.replace ? pl.scope : '';
+    renderMasterManager();
+    showToast(`Master list updated: ${pl.add} added, ${pl.update} changed${pl.replace ? ', ' + pl.remove + ' removed' : ''} ✓ (Undo available)`, 'success');
+  });
 });
 
 // ═══════════════════════════════════════════════════════
